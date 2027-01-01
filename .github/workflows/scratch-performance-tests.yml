@@ -1,0 +1,11 @@
+name: Scratch performance-tests
+on:
+  repository_dispatch:
+    types: [scratch-performance-tests]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_EVENT_NAME on $GITHUB_REF"

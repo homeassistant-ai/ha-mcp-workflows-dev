@@ -1,0 +1,52 @@
+name: Scheduled failure email
+
+# GitHub emails a failed run only to the person who started it, and a bot starts
+# the scheduled runs (hourly-tick.yml) and the workflows that follow a release.
+# A commit comment that mentions the team emails every maintainer instead.
+on:
+  workflow_run:
+    workflows:
+      - Scratch build-haos-test-image
+      - Scratch close-inactive-issues
+      - Scratch close-needs-info
+      - Scratch deploy
+      - Scratch e2e-beta-tests
+      - Scratch embedded-component-compatibility
+      - Scratch fork-ci-gate
+      - Scratch haos-e2e-beta-tests
+      - Scratch locale-sync
+      - Scratch mirror-python-base
+      - Scratch native-command-coverage
+      - Scratch performance-tests
+      - Scratch publish
+      - Scratch renovate
+      - Scratch report-gate
+      - Scratch SemVer
+      - Scratch stale-pr-takeover
+      - Scratch validate
+    types: [completed]
+    branches: [master]
+
+permissions: {}
+
+jobs:
+  email:
+    # Bots also push to master; those runs are not scheduled ones.
+    if: >-
+      contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
+      contains(fromJSON('["repository_dispatch", "workflow_run"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.triggering_actor.type == 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # comment on the commit
+    steps:
+      - name: Mention the maintainers on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          NAME: ${{ github.event.workflow_run.name }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/comments" \
+            -f body="@kingpanther13 A scheduled run of **$NAME** failed: $URL"

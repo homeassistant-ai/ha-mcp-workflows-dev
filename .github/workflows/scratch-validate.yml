@@ -1,0 +1,11 @@
+name: Scratch validate
+on:
+  repository_dispatch:
+    types: [scratch-validate]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
