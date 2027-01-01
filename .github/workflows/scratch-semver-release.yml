@@ -204,10 +204,25 @@ jobs:
             echo "No releasable changes since $LATEST_TAG"
           fi
 
+  validate-docker:
+    name: Validate Docker Build
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ vars.SCRATCH_FAIL }}" != early ]'
   semantic-release:
-    needs: [resolve, check-changes]
+    needs: [resolve, check-changes, validate-docker]
     if: needs.check-changes.outputs.has_changes == 'true'
     name: Semantic Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - run: echo "would release on $GITHUB_REF from $GITHUB_EVENT_NAME"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v99.0.0 -f sha="$GITHUB_SHA"
+  build-addon:
+    needs: semantic-release
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ vars.SCRATCH_FAIL }}" != late ]'
