@@ -164,20 +164,12 @@ jobs:
           SCHEDULE
           exit "$failed"
 
-  # scheduled-failure-email.yml does this for the other workflows. It never
-  # sees this one, which is started with the workflow token.
   email:
     needs: tick
     if: failure()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
-      contents: write  # comment on the commit
-    steps:
-      - name: Mention the maintainers on the commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" \
-            -f body="@kingpanther13 The **hourly tick** failed, so scheduled workflows may not have started: $URL"
+      actions: read
+      contents: write
+    uses: ./.github/workflows/scheduled-failure-email.yml
+    with:
+      workflow: hourly-tick.yml
