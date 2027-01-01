@@ -1,0 +1,11 @@
+name: Scratch fork-ci-gate
+on:
+  repository_dispatch:
+    types: [scratch-fork-ci-gate]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_EVENT_NAME on $GITHUB_REF"

@@ -1,0 +1,11 @@
+name: Scratch native-command-coverage
+on:
+  repository_dispatch:
+    types: [scratch-native-command-coverage]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_EVENT_NAME on $GITHUB_REF"
