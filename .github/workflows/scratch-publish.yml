@@ -1,0 +1,12 @@
+name: Scratch publish
+on:
+  workflow_run:
+    workflows: ["Scratch SemVer"]
+    types: [completed]
+    branches: [main, master]
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "would publish"
