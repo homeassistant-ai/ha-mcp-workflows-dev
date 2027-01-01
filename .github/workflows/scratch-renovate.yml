@@ -1,0 +1,14 @@
+name: Scratch renovate
+on:
+  workflow_dispatch:
+    inputs:
+      logLevel:
+        default: 'debug'
+        type: choice
+        options: [debug, info, warn, error]
+permissions: {}
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "started, logLevel=${{ inputs.logLevel }}"
