@@ -8,4 +8,4 @@ jobs:
   work:
     runs-on: ubuntu-latest
     steps:
-      - run: exit 1
+      - run: echo "$GITHUB_EVENT_NAME on $GITHUB_REF"
