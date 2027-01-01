@@ -1,0 +1,11 @@
+name: Failure email test
+run-name: Failure email test, started by ${{ github.triggering_actor }}
+on:
+  repository_dispatch:
+    types: [scratch-mail]
+permissions: {}
+jobs:
+  fails-on-purpose:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
