@@ -6,6 +6,7 @@ name: Scheduled failure email
 # They are named one by one: GitHub emails nobody when a bot mentions the team.
 on:
   workflow_run:
+    # Not the fork CI gate and the report gate: their failures need no maintainer.
     workflows:
       - Scratch build-haos-test-image
       - Scratch close-inactive-issues
@@ -13,7 +14,6 @@ on:
       - Scratch deploy
       - Scratch e2e-beta-tests
       - Scratch embedded-component-compatibility
-      - Scratch fork-ci-gate
       - Scratch haos-e2e-beta-tests
       - Scratch locale-sync
       - Scratch mirror-python-base
@@ -21,7 +21,6 @@ on:
       - Scratch performance-tests
       - Scratch publish
       - Scratch renovate
-      - Scratch report-gate
       - Scratch SemVer
       - Scratch stale-pr-takeover
       - Scratch validate
