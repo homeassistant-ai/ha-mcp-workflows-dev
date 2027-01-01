@@ -1,9 +1,0 @@
-name: Scratch report-gate
-on:
-  workflow_dispatch:
-permissions: {}
-jobs:
-  work:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "started, logLevel=${{ inputs.logLevel }}"
