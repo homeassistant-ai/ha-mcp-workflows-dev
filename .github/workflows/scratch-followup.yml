@@ -1,0 +1,13 @@
+name: Scratch follow-up
+run-name: Follow-up of ${{ github.event.workflow_run.display_title }}
+on:
+  workflow_run:
+    workflows: ["Scratch release"]
+    types: [completed]
+    branches: [main, master]
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "would publish"

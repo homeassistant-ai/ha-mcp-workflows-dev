@@ -1,0 +1,12 @@
+name: Scratch release
+run-name: Scratch release ${{ github.event.client_payload.from }}
+on:
+  repository_dispatch:
+    types: [scratch-release]
+permissions: {}
+jobs:
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "ref=$GITHUB_REF sha=$GITHUB_SHA actor=$GITHUB_ACTOR"
