@@ -1,0 +1,14 @@
+name: Team mention email test
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/9832a87df9a1d6955e457ad89278983f71e9ca0a/comments" \
+            -f body="@homeassistant-ai/maintainers Test only, nothing is broken: this is how ha-mcp will email the maintainers when a scheduled run (Renovate, nightly tests, stable release) fails." --jq '.html_url, .user.login'
