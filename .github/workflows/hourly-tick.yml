@@ -1,0 +1,127 @@
+name: Hourly tick
+
+# Starts every workflow that runs on a schedule. GitHub delays and drops cron
+# runs: in December 2026 the hourly ones here ran about four times a day and
+# the daily ones 6 to 11 hours late. So each run of this workflow waits on the
+# wait timer of the "hourly-tick" environment (60 minutes, in the repository
+# settings), starts the next run, then starts what is due. A waiting job holds
+# no runner.
+on:
+  # Restarts the chain when a run ended without starting the next one. While
+  # the chain runs, the next tick replaces this run in the queue.
+  # Starts the chain when this file reaches master.
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/hourly-tick.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run waiting on the timer and one queued behind it, so a restart never
+# adds a second chain.
+concurrency:
+  group: hourly-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    if: github.repository == 'homeassistant-ai/ha-mcp-workflows-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: hourly-tick
+      deployment: false
+    permissions:
+      actions: write  # start the next tick
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # First, so nothing below can break the chain.
+      - name: Start the next tick
+        id: next
+        run: |
+          # GitHub creates a missing environment without a timer, and the chain
+          # would then restart itself every few seconds.
+          wait=$(gh api "repos/$GH_REPO/environments/hourly-tick" \
+            --jq '[.protection_rules[] | select(.type == "wait_timer") | .wait_timer] | first // 0')
+          if [ "$wait" -lt 5 ]; then
+            echo "::error::The hourly-tick environment has a wait timer of $wait minutes; set it to 60 in the repository settings."
+            exit 1
+          fi
+          gh workflow run hourly-tick.yml
+
+      # The workflows below are started as the release app. What a run started
+      # with the workflow token completes starts nothing, so a release would
+      # not reach release-publish.yml, the mirror sync or the site deploy.
+      - name: Generate the release app token
+        id: app-token
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ vars.HA_MCP_AGENT_CLIENT_ID }}
+          private-key: ${{ secrets.HA_MCP_AGENT_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # A workflow is due from its latest scheduled hour until it has run, so a
+      # late tick catches up and nothing runs twice. It is started with the
+      # repository_dispatch event named after its file.
+      - name: Start what is due
+        id: due
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          now=$(date -u +%FT%H)
+          # Date, day of the month and weekday, today first.
+          days=$(for ago in {0..31}; do date -u -d "${now%T*} -$ago day" '+%F %-d %w'; done)
+          failed=0
+          while read -r workflow hour dom weekday; do
+            if [ "$hour" = '*' ]; then hour=${now#*T}; fi
+            while read -r date day_of_month day_of_week; do
+              due="${date}T$hour"
+              if [[ ! "$due" > "$now" && ( $dom = '*' || ",$dom," = *",$day_of_month,"* ) &&
+                    ( $weekday = '*' || $weekday = "$day_of_week" ) ]]; then
+                break
+              fi
+            done <<< "$days"
+
+            if ! runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/workflows/$workflow.yml/runs" \
+              -f branch=master -f "created=>=$due:00:00Z" -F per_page=100 \
+              --jq '.workflow_runs[] | "\(.event) \(.conclusion // "running")"'); then
+              failed=1
+              continue
+            fi
+            # A push or a manual run is not the scheduled one. A manual release
+            # is, and a release that failed is tried again; one a maintainer
+            # cancelled is not.
+            ran='^(repository_dispatch|schedule) '
+            if [ "$workflow" = scratch-semver-release ]; then
+              ran='^(repository_dispatch|schedule|workflow_dispatch) (running|success|cancelled)$'
+            fi
+            if grep -qE "$ran" <<< "$runs"; then continue; fi
+
+            echo "Starting $workflow, due since $due:00 UTC"
+            GH_TOKEN=$APP_TOKEN gh api "repos/$GH_REPO/dispatches" -f "event_type=$workflow" || failed=1
+          done <<'SCHEDULE'
+          scratch-renovate                          *   *     *
+          scratch-report-gate                       *   *     *
+          scratch-fork-ci-gate                      *   *     *
+          scratch-close-inactive-issues             01  *     *
+          scratch-haos-e2e-beta-tests               03  *     *
+          scratch-deploy                            03  *     0
+          scratch-e2e-beta-tests                    04  *     *
+          scratch-mirror-python-base                04  *     1
+          scratch-embedded-component-compatibility  05  *     *
+          scratch-locale-sync                       05  *     *
+          scratch-native-command-coverage           05  *     3
+          scratch-build-haos-test-image             06  *     1
+          scratch-performance-tests                 06  *     1
+          scratch-validate                          06  *     1
+          scratch-stale-pr-takeover                 08  *     *
+          scratch-close-needs-info                  09  *     *
+          scratch-semver-release                    10  1,15  *
+          SCHEDULE
+          exit "$failed"
