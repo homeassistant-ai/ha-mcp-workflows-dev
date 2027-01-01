@@ -163,13 +163,3 @@ jobs:
           scratch-semver-release                    10  01,15  *
           SCHEDULE
           exit "$failed"
-
-  email:
-    needs: tick
-    if: failure()
-    permissions:
-      actions: read
-      contents: write
-    uses: ./.github/workflows/scheduled-failure-email.yml
-    with:
-      workflow: hourly-tick.yml

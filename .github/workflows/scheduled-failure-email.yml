@@ -27,14 +27,6 @@ on:
       - Scratch validate
     types: [completed]
     branches: [master]
-  # From hourly-tick.yml for its own failures: a run started with the workflow
-  # token starts no workflow_run workflow.
-  workflow_call:
-    inputs:
-      workflow:
-        description: 'File name of the calling workflow'
-        required: true
-        type: string
 
 permissions: {}
 
@@ -42,34 +34,21 @@ jobs:
   email:
     # Bots also push to master; those runs are not scheduled ones.
     if: >-
-      inputs.workflow || (
       contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
       contains(fromJSON('["repository_dispatch", "workflow_run"]'), github.event.workflow_run.event) &&
-      github.event.workflow_run.triggering_actor.type == 'Bot')
+      github.event.workflow_run.triggering_actor.type == 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read    # earlier failures
       contents: write  # comment on the commit
     steps:
       - name: Mention the maintainers on the commit
         id: email
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ inputs.workflow || github.event.workflow_run.name }}
-          WORKFLOW: ${{ inputs.workflow || github.event.workflow_run.workflow_id }}
-          RUN_ID: ${{ inputs.workflow && github.run_id || github.event.workflow_run.id }}
-          SHA: ${{ inputs.workflow && github.sha || github.event.workflow_run.head_sha }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          NAME: ${{ github.event.workflow_run.name }}
+          URL: ${{ github.event.workflow_run.html_url }}
         run: |
-          # One email a day for each workflow, or an hourly one would send 24.
-          # Only failures that sent one count: not a push, nor a person's run.
-          earlier=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs" \
-            -f status=failure -f "created=>=$(date -u +%F)" -F per_page=100 \
-            --jq "[.workflow_runs[] | select(.id < $RUN_ID and .event != \"push\"
-              and .triggering_actor.type == \"Bot\")] | length")
-          if [ "$earlier" -gt 0 ]; then
-            echo "$NAME already failed today; no second email."
-            exit 0
-          fi
           gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/comments" \
-            -f body="@kingpanther13 A scheduled run of **$NAME** failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+            -f body="@kingpanther13 A scheduled run of **$NAME** failed: $URL"
