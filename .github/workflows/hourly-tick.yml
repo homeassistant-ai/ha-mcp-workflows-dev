@@ -1,9 +1,8 @@
 name: Hourly tick
 
-# Starts every workflow that runs on a schedule. GitHub delays and drops cron
-# runs: in December 2026 the hourly ones here ran about four times a day and
-# the daily ones 6 to 11 hours late. So each run of this workflow waits on the
-# wait timer of the "hourly-tick" environment (60 minutes, in the repository
+# Starts every workflow that runs on a schedule, because GitHub delays cron runs
+# by hours and drops most of the hourly ones. Each run of this workflow waits on
+# the wait timer of the "hourly-tick" environment (60 minutes, in the repository
 # settings), starts the next run, then starts what is due. A waiting job holds
 # no runner.
 on:
@@ -32,7 +31,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: hourly-tick
-      deployment: false
+      deployment: false  # no deployment record every hour; the timer still applies
     permissions:
       actions: write  # start the next tick
     env:
@@ -44,18 +43,27 @@ jobs:
         id: next
         run: |
           # GitHub creates a missing environment without a timer, and the chain
-          # would then restart itself every few seconds.
-          wait=$(gh api "repos/$GH_REPO/environments/hourly-tick" \
-            --jq '[.protection_rules[] | select(.type == "wait_timer") | .wait_timer] | first // 0')
-          if [ "$wait" -lt 5 ]; then
-            echo "::error::The hourly-tick environment has a wait timer of $wait minutes; set it to 60 in the repository settings."
-            exit 1
-          fi
-          gh workflow run hourly-tick.yml
+          # would then restart itself every few seconds. A timer under 30
+          # minutes is refused as a mistake too.
+          for attempt in 1 2 3; do
+            if wait=$(gh api "repos/$GH_REPO/environments/hourly-tick" \
+              --jq '[.protection_rules[] | select(.type == "wait_timer") | .wait_timer] | first // 0'); then
+              if [ "$wait" -lt 5 ]; then
+                echo "::error::The hourly-tick environment has a wait timer of $wait minutes; set it to 60 in the repository settings."
+                exit 1
+              fi
+              if gh workflow run hourly-tick.yml; then exit 0; fi
+            fi
+            echo "Attempt $attempt failed."
+            sleep 10
+          done
+          echo "::error::Could not start the next tick."
+          exit 1
 
-      # The workflows below are started as the release app. What a run started
-      # with the workflow token completes starts nothing, so a release would
-      # not reach release-publish.yml, the mirror sync or the site deploy.
+      # The workflows below are started as the release app. When a run started
+      # with the workflow token completes, no workflow_run workflow starts, so a
+      # release would not reach release-publish.yml, the mirror sync or the site
+      # deploy.
       - name: Generate the release app token
         id: app-token
         if: ${{ !cancelled() }}
@@ -68,16 +76,48 @@ jobs:
       # A workflow is due from its latest scheduled hour until it has run, so a
       # late tick catches up and nothing runs twice. It is started with the
       # repository_dispatch event named after its file.
+      #
+      # Columns of the schedule, each "*" for any: workflow, UTC hour (two
+      # digits), days of the month (two digits, comma-separated), weekday (0 is
+      # Sunday).
       - name: Start what is due
         id: due
         if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          failed=0
+
+          # Whether a run listed on stdin did the scheduled work. A push or a
+          # manual run did not, except a manual release.
+          served() {
+            local id event conclusion release_job
+            while read -r id event conclusion; do
+              case "$1 $event" in
+                *" repository_dispatch" | *" schedule" | "scratch-semver-release workflow_dispatch") ;;
+                *) continue ;;
+              esac
+              # A release that failed before its release job is started again.
+              # After that job the tag may exist, and a new run would end green
+              # without publishing it: only "Re-run failed jobs" finishes it.
+              if [[ "$1 $conclusion" =~ ^scratch-semver-release\ (failure|timed_out|startup_failure)$ ]]; then
+                if ! release_job=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+                  --jq '[.jobs[] | select(.name == "Semantic Release") | .conclusion] | first // "skipped"'); then
+                  echo "::error::Could not read the jobs of release run $id."
+                  failed=1
+                elif [ "$release_job" = skipped ]; then
+                  continue
+                fi
+              fi
+              return 0
+            done
+            return 1
+          }
+
           now=$(date -u +%FT%H)
           # Date, day of the month and weekday, today first.
-          days=$(for ago in {0..31}; do date -u -d "${now%T*} -$ago day" '+%F %-d %w'; done)
-          failed=0
+          days=$(jq -rn --arg today "${now%T*}T00:00:00Z" \
+            'range(32) as $ago | ($today | fromdate) - $ago * 86400 | strftime("%Y-%m-%d %d %w")')
           while read -r workflow hour dom weekday; do
             if [ "$hour" = '*' ]; then hour=${now#*T}; fi
             while read -r date day_of_month day_of_week; do
@@ -90,38 +130,35 @@ jobs:
 
             if ! runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/workflows/$workflow.yml/runs" \
               -f branch=master -f "created=>=$due:00:00Z" -F per_page=100 \
-              --jq '.workflow_runs[] | "\(.event) \(.conclusion // "running")"'); then
+              --jq '.workflow_runs[] | "\(.id) \(.event) \(.conclusion // "running")"'); then
+              echo "::error::Could not read the runs of $workflow.yml; not started."
               failed=1
               continue
             fi
-            # A push or a manual run is not the scheduled one. A manual release
-            # is, and a release that failed is tried again; one a maintainer
-            # cancelled is not.
-            ran='^(repository_dispatch|schedule) '
-            if [ "$workflow" = scratch-semver-release ]; then
-              ran='^(repository_dispatch|schedule|workflow_dispatch) (running|success|cancelled)$'
-            fi
-            if grep -qE "$ran" <<< "$runs"; then continue; fi
+            if served "$workflow" <<< "$runs"; then continue; fi
 
             echo "Starting $workflow, due since $due:00 UTC"
-            GH_TOKEN=$APP_TOKEN gh api "repos/$GH_REPO/dispatches" -f "event_type=$workflow" || failed=1
+            if ! GH_TOKEN=$APP_TOKEN gh api "repos/$GH_REPO/dispatches" -f "event_type=$workflow"; then
+              echo "::error::Could not start $workflow."
+              failed=1
+            fi
           done <<'SCHEDULE'
-          scratch-renovate                          *   *     *
-          scratch-report-gate                       *   *     *
-          scratch-fork-ci-gate                      *   *     *
-          scratch-close-inactive-issues             01  *     *
-          scratch-haos-e2e-beta-tests               03  *     *
-          scratch-deploy                            03  *     0
-          scratch-e2e-beta-tests                    04  *     *
-          scratch-mirror-python-base                04  *     1
-          scratch-embedded-component-compatibility  05  *     *
-          scratch-locale-sync                       05  *     *
-          scratch-native-command-coverage           05  *     3
-          scratch-build-haos-test-image             06  *     1
-          scratch-performance-tests                 06  *     1
-          scratch-validate                          06  *     1
-          scratch-stale-pr-takeover                 08  *     *
-          scratch-close-needs-info                  09  *     *
-          scratch-semver-release                    10  1,15  *
+          scratch-renovate                          *   *      *
+          scratch-report-gate                       *   *      *
+          scratch-fork-ci-gate                      *   *      *
+          scratch-close-inactive-issues             01  *      *
+          scratch-haos-e2e-beta-tests               03  *      *
+          scratch-deploy                            03  *      0
+          scratch-e2e-beta-tests                    04  *      *
+          scratch-mirror-python-base                04  *      1
+          scratch-embedded-component-compatibility  05  *      *
+          scratch-locale-sync                       05  *      *
+          scratch-native-command-coverage           05  *      3
+          scratch-build-haos-test-image             06  *      1
+          scratch-performance-tests                 06  *      1
+          scratch-validate                          06  *      1
+          scratch-stale-pr-takeover                 08  *      *
+          scratch-close-needs-info                  09  *      *
+          scratch-semver-release                    10  01,15  *
           SCHEDULE
           exit "$failed"
